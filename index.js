@@ -460,7 +460,27 @@ function checkSkill(row) {
       issues.push({ code: 'bad-bool:' + key, message: `${key} 的值「${fm[key]}」不是合法布尔`, fixable: true });
     }
   }
+  // ---- 内容安全审计（2026-12-02 batch3 吸收自 cheshireez/dsh-skill-hub ★46 MIT，
+  //      absorbed 参照实现见上游仓库 skill-hub 的 audit.ts；规则只认结构特征）----
+  for (const f of auditSkillContent(row.path, raw)) issues.push(f);
   return { issues, hasFm };
+}
+
+// 内容安全审计：block=无正当用途的特征（ESC 注入/Unicode 标签/双向控制符/编码伪装），
+// warn=可能正常出现（零宽字符/危险命令/凭据路径），交人判断。零依赖纯字符串规则。
+function auditSkillContent(absPath, raw) {
+  const issues = [];
+  const file = typeof absPath === 'string' ? basename(dirname(absPath)) + '/' + basename(absPath) : 'SKILL.md';
+  const push = (code, severity, message, fixable = false) => issues.push({ code, message, fixable, severity });
+  if (raw.length > MAX_EDIT_BYTES) push('file-too-large', 'warn', `SKILL.md 超过 ${MAX_EDIT_BYTES} 字节上限`, false);
+  if (/[\u{E0000}-\u{E007F}]/u.test(raw)) push('unicode-tag', 'block', '检测到 Unicode 标签字符区（E0000-E007F，唯一用途是承载不可见文本）');
+  if (/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/u.test(raw)) push('bidi-control', 'block', '检测到双向控制符（Trojan Source 式视觉重排风险）');
+  if (/\u001B/.test(raw)) push('ansi-escape', 'block', '检测到裸 ESC 控制字符（终端转义注入 CWE-150）');
+  if (/[\u00AD\u180E\u200B-\u200D\u2060\u2061-\u2064\uFEFF]/u.test(raw)) push('zero-width', 'warn', '检测到零宽字符（可能来自网页复制，也可能用于隐藏内容，人工判断）');
+  const flat = raw.replace(/\\\r?\n/g, ' ');
+  if (/\b(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:ba|z|k)?sh\b/.test(flat)) push('dangerous-command', 'warn', '检测到「下载后直接管道进 shell」命令（curl|sh 家族），人工确认是否必要');
+  if (/(-----BEGIN [A-Z ]+PRIVATE KEY-----|\.ssh\/|\.aws\/credentials|id_rsa)/.test(raw)) push('credential-path', 'warn', '疑似凭据/私钥路径或内容，人工确认');
+  return issues;
 }
 
 // 面板只显示用户自己安装/编写的技能（用户要求 m00950/m00987）：
