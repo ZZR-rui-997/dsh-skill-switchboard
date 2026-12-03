@@ -222,7 +222,25 @@ function parseFrontmatter(raw) {
   for (let j = i + 1; j < lines.length; j += 1) {
     if (lines[j].trim() === '---') break;
     const m = /^([A-Za-z0-9_-]+)\s*:\s*(.*)$/.exec(lines[j]);
-    if (m) out[m[1]] = m[2].trim().replace(/^["']|["']$/g, '');
+    if (!m) continue;
+    const key = m[1];
+    let value = m[2].trim();
+    // YAML folded/literal block scalars: `description: >` / `>-` / `|` / `|-` —
+    // the real text lives on the following indented lines (common in skills with
+    // long zh descriptions; without this the panel shows just '>' as the blurb).
+    if (value === '>' || value === '>-' || value === '|' || value === '|-') {
+      const buf = [];
+      let k = j + 1;
+      while (k < lines.length && lines[k].trim() !== '---' && /^\s+\S/.test(lines[k])) {
+        buf.push(lines[k].trim());
+        k += 1;
+      }
+      value = buf.join(value.startsWith('|') ? '\n' : ' ');
+      j = k - 1;
+    } else {
+      value = value.replace(/^["']|["']$/g, '');
+    }
+    out[key] = value;
   }
   return out;
 }
@@ -461,7 +479,7 @@ function checkSkill(row) {
     }
   }
   // ---- 内容安全审计（2026-12-02 batch3 吸收自 cheshireez/dsh-skill-hub ★46 MIT，
-  //      absorbed 参照实现见上游仓库 skill-hub 的 audit.ts；规则只认结构特征）----
+  //      absorbed 参照实现 tmp-survey/skill-hub/audit.ts；规则只认结构特征）----
   for (const f of auditSkillContent(row.path, raw)) issues.push(f);
   return { issues, hasFm };
 }
