@@ -148,15 +148,20 @@ function recordSessionEvent(session, event) {
         // 带 source.kind='skill-invocation' 的 user/message（只在手势路径产生）。
         touchUsage('skills', src.name);
       }
-    } else if (event.type === 'tool/call') {
+    } else if (event.type === 'tool/call' || event.type === 'tool/ptc-dispatch') {
       const name = event.data && event.data.name;
       if (typeof name === 'string' && name) {
-        touchUsage('tools', name);
+        // PTC 模式（code-mode/run_code）里嵌套工具调用不产生独立 tool/call，
+        // 而是产生 tool/ptc-dispatch（dsh-tool-executor-ptc @append，data 形状同 tool/call：
+        // {rootCallId, parentCallId, subCallId, name, arguments, isError, content}）。
+        // 两种事件都计数；PTC 事件不进 tools 桶（避免 run_code 双重计数——外层 run_code
+        // 的 tool/call 已计，ptc-dispatch 是它内部的子调用）。
+        if (event.type === 'tool/call') touchUsage('tools', name);
         // 模型路径：模型调 skill 工具加载技能 → tool/call {name:'skill', arguments:{name}}
         // （实测 gestures 不产生 skill-invocation user/message，模型加载只走工具路径）
         if (name === 'skill') {
           // 实测真机事件：arguments 是 JSON 字符串 '{"name":"office"}'（wire 序列化所致），
-          // 兼容三种形态：字符串JSON / 对象 / 纯字符串技能名
+          // 兼容三种形态：字符串JSON（parse 后取 name）/ 对象 / 纯字符串技能名
           const arg = event.data.arguments;
           let skillName = arg;
           if (typeof arg === 'string') {
